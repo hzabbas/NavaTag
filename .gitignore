@@ -32,3 +32,7 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+
+# local smoke-test artefacts
+sent.log
+calls.log
