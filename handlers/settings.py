@@ -1,333 +1,240 @@
-import asyncio
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import ContextTypes, ConversationHandler, CallbackQueryHandler, MessageHandler, filters
-from telegram.error import BadRequest
-from utils.locales import get_text
-from utils.task_manager import with_task_protection
+"""Per-user settings: language, fast mode, caption, fixed tags, target channels."""
 
-from database.user_service import (
-    get_selected_channels, set_fast_mode, get_fast_mode, 
-    set_user_preset, get_user_presets, delete_user_preset, 
-    get_user_channels, toggle_channel_selection, delete_channel,
-    get_user_language, set_custom_caption, get_custom_caption
+from __future__ import annotations
+
+import contextlib
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import ContextTypes, ConversationHandler
+
+from database.user_repository import (
+    delete_channel,
+    delete_user_preset,
+    get_custom_caption,
+    get_fast_mode,
+    get_selected_channels,
+    get_user_channels,
+    get_user_language,
+    get_user_presets,
+    set_custom_caption,
+    set_fast_mode,
+    set_user_language,
+    set_user_preset,
+    toggle_channel_selection,
 )
-from handlers.start import start
+from handlers.common import (
+    SETTINGS_MENU,
+    WAITING_PRESET_VALUE,
+    WAITING_SETTINGS_CHANNEL,
+    answer,
+    chat_of,
+    data_of,
+    message_of,
+    query_of,
+    user_of,
+)
+from locales import get_text
+from logging_setup import get_logger
 
-SETTINGS_MENU, WAITING_PRESET_VALUE, WAITING_SETTINGS_CHANNEL = range(3)
+logger = get_logger(__name__)
 
-async def safe_delete(message):
-    if not message:
-        return
-    try:
-        await message.delete()
-    except BadRequest:
-        pass
-    except Exception:
-        pass
 
-def get_settings_keyboard(user_id):
-    is_fast = get_fast_mode(user_id)
-    fast_icon = get_text(user_id, 'fast_mode_on') if is_fast else get_text(user_id, 'fast_mode_off')
-    
+def _kb(user_id: int) -> InlineKeyboardMarkup:
+    def t(key, **kw):
+        return get_text(user_id, key, **kw)
+
     presets = get_user_presets(user_id)
-    selected_ch = get_selected_channels(user_id)
-    ch_status = get_text(user_id, 'active_channels').format(count=len(selected_ch)) if selected_ch else get_text(user_id, 'inactive')
-    
-    custom_caption = get_custom_caption(user_id)
-    caption_status = "✅ فعال" if custom_caption else get_text(user_id, 'not_set')
-    if get_user_language(user_id) == 'en':
-        caption_status = "✅ Set" if custom_caption else get_text(user_id, 'not_set')
-    
-    def tag_status(tag):
-        if tag == 'cover':
-            return get_text(user_id, 'fixed_cover') if 'has_cover' in presets else get_text(user_id, 'not_set')
-        return get_text(user_id, 'locked').format(value=presets[tag]) if tag in presets else get_text(user_id, 'not_set')
+    channels = get_selected_channels(user_id)
+    caption = get_custom_caption(user_id)
 
-    keyboard = [
-        [InlineKeyboardButton(get_text(user_id, 'fast_mode_btn').format(status=fast_icon), callback_data='toggle_fast_mode')],
-        [InlineKeyboardButton(get_text(user_id, 'auto_send_btn').format(status=ch_status), callback_data='manage_channels_settings')],
-        [InlineKeyboardButton(get_text(user_id, 'caption_btn').format(status=caption_status), callback_data='set_preset_caption')],
-        [InlineKeyboardButton(get_text(user_id, 'fixed_tags_btn'), callback_data='ignore')],
-        [
-            InlineKeyboardButton(get_text(user_id, 'artist_btn').format(status=tag_status('artist')), callback_data='set_preset_artist'),
-            InlineKeyboardButton(get_text(user_id, 'album_btn').format(status=tag_status('album')), callback_data='set_preset_album')
-        ],
-        [
-            InlineKeyboardButton(get_text(user_id, 'genre_btn').format(status=tag_status('genre')), callback_data='set_preset_genre'),
-            InlineKeyboardButton(get_text(user_id, 'year_btn').format(status=tag_status('year')), callback_data='set_preset_year')
-        ],
-        [
-            InlineKeyboardButton(get_text(user_id, 'cover_btn').format(status=tag_status('cover')), callback_data='set_preset_cover'),
-            InlineKeyboardButton(get_text(user_id, 'comment_btn').format(status=tag_status('comment')), callback_data='set_preset_comment')
-        ],
-        [
-            InlineKeyboardButton(get_text(user_id, 'language_btn'), callback_data='toggle_language')
-        ],
-        [InlineKeyboardButton(get_text(user_id, 'close_settings_btn'), callback_data='close_settings')]
-    ]
-    return InlineKeyboardMarkup(keyboard)
+    def status(tag: str) -> str:
+        if tag == "cover":
+            return t("fixed_cover") if "has_cover" in presets else t("not_set")
+        return t("locked", value=presets[tag]) if tag in presets else t("not_set")
 
-@with_task_protection("action")
+    channel_status = t("active_channels", count=len(channels)) if channels else t("inactive")
+    caption_status = "✅" if caption else t("not_set")
+    fast = t("fast_mode_on") if get_fast_mode(user_id) else t("fast_mode_off")
+
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(t("fast_mode_btn", status=fast), callback_data="toggle_fast_mode")],
+            [InlineKeyboardButton(t("auto_send_btn", status=channel_status), callback_data="manage_channels_settings")],
+            [InlineKeyboardButton(t("caption_btn", status=caption_status), callback_data="set_preset_caption")],
+            [
+                InlineKeyboardButton(t("artist_btn", status=status("artist")), callback_data="set_preset_artist"),
+                InlineKeyboardButton(t("album_btn", status=status("album")), callback_data="set_preset_album"),
+            ],
+            [
+                InlineKeyboardButton(t("genre_btn", status=status("genre")), callback_data="set_preset_genre"),
+                InlineKeyboardButton(t("year_btn", status=status("year")), callback_data="set_preset_year"),
+            ],
+            [
+                InlineKeyboardButton(t("cover_btn", status=status("cover")), callback_data="set_preset_cover"),
+                InlineKeyboardButton(t("comment_btn", status=status("comment")), callback_data="set_preset_comment"),
+            ],
+            [InlineKeyboardButton(t("language_btn"), callback_data="toggle_language")],
+            [InlineKeyboardButton(t("close_settings_btn"), callback_data="close_settings")],
+        ]
+    )
+
+
 async def settings_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
-    msg_text = get_text(user_id, 'settings_menu')
-
-    if update.callback_query:
-        await update.callback_query.answer()
+    user_id = user_of(update).id
+    text = get_text(user_id, "settings_menu")
+    markup = _kb(user_id)
+    store = data_of(context)
+    if update.callback_query is not None:
+        await answer(update.callback_query)
         try:
-            msg = await update.callback_query.edit_message_text(
-                text=msg_text,
-                reply_markup=get_settings_keyboard(user_id),
-                parse_mode='Markdown'
-            )
-            context.user_data['settings_panel_id'] = msg.message_id
-        except BadRequest:
-            pass
+            edited = await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="Markdown")
+            if not isinstance(edited, bool) and edited is not None:
+                store["settings_panel_id"] = edited.message_id
+        except Exception as exc:
+            logger.debug("settings edit failed: %s", exc)
     else:
-        await safe_delete(update.message)
-        msg = await update.message.reply_text(
-            text=msg_text,
-            reply_markup=get_settings_keyboard(user_id),
-            parse_mode='Markdown'
-        )
-        context.user_data['settings_panel_id'] = msg.message_id
-
+        sent = await message_of(update).reply_text(text, reply_markup=markup, parse_mode="Markdown")
+        store["settings_panel_id"] = sent.message_id
     return SETTINGS_MENU
 
-@with_task_protection("action")
+
+async def _show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    user_id = user_of(update).id
+    text = get_text(user_id, "settings_menu")
+    markup = _kb(user_id)
+    try:
+        await query_of(update).edit_message_text(text, reply_markup=markup, parse_mode="Markdown")
+    except Exception:
+        await context.bot.send_message(chat_of(update).id, text, reply_markup=markup, parse_mode="Markdown")
+    return SETTINGS_MENU
+
+
 async def settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
+    query = query_of(update)
     user_id = query.from_user.id
-    data = query.data
+    data = query.data or ""
+    await answer(query)
 
-    if data == 'toggle_language':
-        from database.user_service import set_user_setting
-        current_lang = get_user_language(user_id)
-        new_lang = 'en' if current_lang == 'fa' else 'fa'
-        set_user_setting(user_id, 'language', new_lang)
-        await query.answer(get_text(user_id, 'lang_changed'))
-        try:
-            await query.edit_message_text(
-                text=get_text(user_id, 'settings_menu'),
-                reply_markup=get_settings_keyboard(user_id),
-                parse_mode='Markdown'
-            )
-        except BadRequest:
-            pass
-        return SETTINGS_MENU
+    if data == "toggle_language":
+        set_user_language(user_id, "en" if get_user_language(user_id) == "fa" else "fa")
+        return await _show_panel(update, context)
 
-    if data == 'manage_channels_settings':
-        await show_settings_channels(update, context, mode='view')
-        return SETTINGS_MENU
+    if data == "toggle_fast_mode":
+        set_fast_mode(user_id, not get_fast_mode(user_id))
+        return await _show_panel(update, context)
 
-    if data.startswith('toggle_ch_set_'):
-        ch_id = data.replace('toggle_ch_set_', '')
-        toggle_channel_selection(user_id, ch_id)
-        await show_settings_channels(update, context, mode='view')
-        return SETTINGS_MENU
-
-    if data.startswith('del_ch_set_'):
-        ch_id = data.replace('del_ch_set_', '')
-        delete_channel(user_id, ch_id)
-        await query.answer(get_text(user_id, 'channel_deleted'), show_alert=False)
-        await show_settings_channels(update, context, mode='delete')
-        return SETTINGS_MENU
-
-    if data == 'mode_delete_settings':
-        await show_settings_channels(update, context, mode='delete')
-        return SETTINGS_MENU
-
-    if data == 'mode_view_settings':
-        await show_settings_channels(update, context, mode='view')
-        return SETTINGS_MENU
-        
-    if data == 'add_new_channel_settings':
-        await query.answer()
-        context.user_data['from_settings'] = True
-        msg_text = get_text(user_id, 'add_channel_prompt')
-        keyboard = [[InlineKeyboardButton(get_text(user_id, 'btn_back'), callback_data='manage_channels_settings')]]
-        
+    if data == "manage_channels_settings":
+        return await show_channels(update, context, mode="view")
+    if data.startswith("toggle_ch_set_"):
+        toggle_channel_selection(user_id, data.removeprefix("toggle_ch_set_"))
+        return await show_channels(update, context, mode="view")
+    if data.startswith("del_ch_set_"):
+        delete_channel(user_id, data.removeprefix("del_ch_set_"))
+        return await show_channels(update, context, mode="delete")
+    if data == "mode_delete_settings":
+        return await show_channels(update, context, mode="delete")
+    if data == "mode_view_settings":
+        return await show_channels(update, context, mode="view")
+    if data == "add_new_channel_settings":
+        data_of(context)["from_settings"] = True
         await query.edit_message_text(
-            text=msg_text,
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode='Markdown'
+            get_text(user_id, "add_channel_prompt"),
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton(get_text(user_id, "btn_back"), callback_data="manage_channels_settings")]]
+            ),
+            parse_mode="Markdown",
         )
-        return WAITING_SETTINGS_CHANNEL 
+        return WAITING_SETTINGS_CHANNEL
+    if data == "back_to_main_settings":
+        return await _show_panel(update, context)
 
-    if data == 'back_to_main_settings':
-        await query.edit_message_text(
-            get_text(user_id, 'settings_menu'),
-            reply_markup=get_settings_keyboard(user_id),
-            parse_mode='Markdown'
-        )
-        return SETTINGS_MENU
-        
-    if data == 'close_settings':
-        await query.answer()
-        await start(update, context, edit=True)
-        context.user_data.pop('settings_panel_id', None)
+    if data == "close_settings":
+        data_of(context).pop("settings_panel_id", None)
+        with contextlib.suppress(Exception):  # message may already be gone
+            if query.message is not None and hasattr(query.message, "delete"):
+                await query.message.delete()
         return ConversationHandler.END
-    
-    if data == 'ignore':
-        await query.answer()
-        return SETTINGS_MENU
 
-    if data == 'toggle_fast_mode':
-        current = get_fast_mode(user_id)
-        set_fast_mode(user_id, not current)
-        
-        lang = get_user_language(user_id)
-        status_fa = 'فعال' if not current else 'غیرفعال'
-        status_en = 'enabled' if not current else 'disabled'
-        msg = f"ویرایش سریع {status_fa} شد" if lang == 'fa' else f"Fast mode {status_en}"
-        
-        await query.answer(msg)
-        try:
-            await query.edit_message_reply_markup(reply_markup=get_settings_keyboard(user_id))
-        except BadRequest:
-            pass
-        return SETTINGS_MENU
-
-    if data.startswith('set_preset_'):
-        tag = data.replace('set_preset_', '')
-        context.user_data['target_preset'] = tag
-        
-        if tag == 'cover':
-            msg_text = get_text(user_id, 'send_cover')
-        elif tag == 'caption':
-            msg_text = get_text(user_id, 'send_caption')
+    if data.startswith("set_preset_"):
+        tag = data.removeprefix("set_preset_")
+        data_of(context)["target_preset"] = tag
+        if tag == "cover":
+            text = get_text(user_id, "send_cover")
+        elif tag == "caption":
+            text = get_text(user_id, "send_caption")
         else:
-            current_val = get_user_presets(user_id).get(tag, '-')
-            msg_text = f"✍️ {tag.upper()} \n\n`{current_val}`\n❌ ارسال 0 برای حذف"
-  
+            current = get_user_presets(user_id).get(tag, "-")
+            text = f"✍️ {tag.upper()}\n\n`{current}`\n❌ 0 = {get_text(user_id, 'not_set')}"
         await query.edit_message_text(
-            msg_text,
-            parse_mode='Markdown',
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(get_text(user_id, 'btn_back'), callback_data='back_to_settings')]])
+            text,
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton(get_text(user_id, "btn_back"), callback_data="back_to_main_settings")]]
+            ),
         )
         return WAITING_PRESET_VALUE
-    
-    if data == 'back_to_settings':
-        await query.edit_message_text(
-            get_text(user_id, 'settings_menu'),
-            reply_markup=get_settings_keyboard(user_id),
-            parse_mode='Markdown'
-        )
-        return SETTINGS_MENU
-
-@with_task_protection("action")
-async def receive_preset_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
-    tag = context.user_data.get('target_preset')
-    chat_id = update.effective_chat.id
-    
-    await safe_delete(update.message)
-
-    status_text = ""
-
-    if update.message.text:
-        text = update.message.text.strip()
-        
-        if text == '0' or text.lower() == 'del':
-            if tag == 'caption':
-                set_custom_caption(user_id, None)
-                status_text = "🗑 کپشن پاک شد و حالت خام فعال شد."
-            else:
-                delete_user_preset(user_id, tag if tag != 'cover' else 'has_cover')
-                status_text = f"🗑 تگ {tag} حذف شد."
-        else:
-            if tag == 'caption':
-                set_custom_caption(user_id, text)
-                status_text = "✅ کپشن شما ذخیره شد."
-            elif tag == 'year':
-                if not text.isdigit() or len(text) != 4:
-                    err = await context.bot.send_message(chat_id, "⚠️ سال باید یک عدد ۴ رقمی باشد.")
-                    await asyncio.sleep(3)
-                    await safe_delete(err)
-                    return WAITING_PRESET_VALUE 
-                else:
-                    set_user_preset(user_id, tag, text)
-                    status_text = f"✅ {tag} `{text}`"
-            else:
-                set_user_preset(user_id, tag, text)
-                status_text = f"✅ {tag} `{text}`"
-
-    elif update.message.photo and tag == 'cover':
-        file_id = update.message.photo[-1].file_id
-        set_user_preset(user_id, 'has_cover', file_id)
-        status_text = "✅ کاور با موفقیت ذخیره شد."
-
-    panel_id = context.user_data.get('settings_panel_id')
-    final_text = f"{status_text}\n\n⚙️"
-    
-    if panel_id:
-        try:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=panel_id,
-                text=final_text,
-                reply_markup=get_settings_keyboard(user_id),
-                parse_mode='Markdown'
-            )
-        except BadRequest:
-            pass
-        except Exception:
-            new_msg = await context.bot.send_message(
-                chat_id=chat_id,
-                text=final_text,
-                reply_markup=get_settings_keyboard(user_id),
-                parse_mode='Markdown'
-            )
-            context.user_data['settings_panel_id'] = new_msg.message_id
-    else:
-        new_msg = await context.bot.send_message(
-            chat_id=chat_id,
-            text=final_text,
-            reply_markup=get_settings_keyboard(user_id),
-            parse_mode='Markdown'
-        )
-        context.user_data['settings_panel_id'] = new_msg.message_id
-
     return SETTINGS_MENU
 
-async def show_settings_channels(update: Update, context: ContextTypes.DEFAULT_TYPE, mode='view'):
-    user_id = update.effective_user.id
-    channels = get_user_channels(user_id)
-    query = update.callback_query
-    
-    keyboard = []
-    
-    for ch_id, title, is_selected in channels:
-        if mode == 'view':
-            status = "✅" if is_selected else "❌"
-            text = f"{status} {title}"
-            callback = f"toggle_ch_set_{ch_id}"
-        else:
-            text = f"🗑: {title}"
-            callback = f"del_ch_set_{ch_id}"
-            
-        keyboard.append([InlineKeyboardButton(text, callback_data=callback)])
 
-    controls = []
-    if mode == 'view':
-        controls.append(InlineKeyboardButton("➕ افزودن کانال", callback_data='add_new_channel_settings'))
-        if channels:
-            controls.append(InlineKeyboardButton("🗑 حذف کانال", callback_data='mode_delete_settings'))
-    else:
-        controls.append(InlineKeyboardButton(get_text(user_id, 'btn_back'), callback_data='mode_view_settings'))
-    
-    keyboard.append(controls)
-    keyboard.append([InlineKeyboardButton(get_text(user_id, 'btn_back'), callback_data='back_to_main_settings')])
-    
-    msg_text = get_text(user_id, 'settings_menu')
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    try:
-        if query.message.photo:
-             await query.edit_message_caption(caption=msg_text, reply_markup=reply_markup, parse_mode='Markdown')
+async def receive_preset_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Store a fixed tag, caption or cover sent by the user."""
+    user_id = user_of(update).id
+    tag = data_of(context).get("target_preset")
+    message = message_of(update)
+    with contextlib.suppress(Exception):  # deleting the user's message is best-effort
+        await message.delete()
+
+    if message.photo and tag == "cover":
+        set_user_preset(user_id, "has_cover", message.photo[-1].file_id)
+    elif message.text:
+        text = message.text.strip()
+        if tag is None:
+            pass
+        elif text in ("0", "del"):
+            if tag == "caption":
+                set_custom_caption(user_id, None)
+            else:
+                delete_user_preset(user_id, "has_cover" if tag == "cover" else tag)
+        elif tag == "caption":
+            set_custom_caption(user_id, text)
+        elif tag == "year" and (not text.isdigit() or len(text) != 4):
+            await context.bot.send_message(chat_of(update).id, "⚠️ Year must be 4 digits.")
+            return WAITING_PRESET_VALUE
         else:
-             await query.edit_message_text(text=msg_text, reply_markup=reply_markup, parse_mode='Markdown')
-    except BadRequest:
-        pass
+            set_user_preset(user_id, tag, text)
+
+    await context.bot.send_message(
+        chat_of(update).id, get_text(user_id, "settings_menu"), reply_markup=_kb(user_id), parse_mode="Markdown"
+    )
+    return SETTINGS_MENU
+
+
+async def show_channels(update: Update, context: ContextTypes.DEFAULT_TYPE, mode: str = "view"):
+    user_id = user_of(update).id
+    query = query_of(update)
+    channels = get_user_channels(user_id)
+    rows = []
+    for channel_id, title, selected in channels:
+        if mode == "view":
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"{'✅' if selected else '❌'} {title}", callback_data=f"toggle_ch_set_{channel_id}"
+                    )
+                ]
+            )
+        else:
+            rows.append([InlineKeyboardButton(f"🗑 {title}", callback_data=f"del_ch_set_{channel_id}")])
+    controls = [InlineKeyboardButton("➕", callback_data="add_new_channel_settings")]
+    if channels and mode == "view":
+        controls.append(InlineKeyboardButton("🗑", callback_data="mode_delete_settings"))
+    if mode == "delete":
+        controls = [InlineKeyboardButton("🔙", callback_data="mode_view_settings")]
+    rows.append(controls)
+    rows.append([InlineKeyboardButton(get_text(user_id, "btn_back"), callback_data="back_to_main_settings")])
+    text = get_text(user_id, "settings_menu")
+    try:
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(rows), parse_mode="Markdown")
     except Exception:
-        await context.bot.send_message(user_id, msg_text, reply_markup=reply_markup, parse_mode='Markdown')
+        await context.bot.send_message(user_id, text, reply_markup=InlineKeyboardMarkup(rows), parse_mode="Markdown")
+    return SETTINGS_MENU

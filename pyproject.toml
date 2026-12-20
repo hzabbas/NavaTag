@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "navatag"
+version = "2.0.0"
+description = "NavaTag: Telegram media downloader and audio metadata editor"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "python-telegram-bot>=22.6,<23",
+    "yt-dlp>=2025.1.1",
+    "mutagen>=1.47",
+    "python-dotenv>=1.0",
+    "langdetect>=1.0.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+# The application is a set of flat top-level packages next to bot.py;
+# declare them explicitly so setuptools does not have to guess.
+[tool.setuptools]
+py-modules = ["bot", "config", "errors", "logging_setup"]
+packages = ["database", "handlers", "integrations", "locales", "media", "services", "ui"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [".venv", "venv", "env", "downloads"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "S", "RUF"]
+# S607: ffmpeg/ffprobe are intentionally resolved from PATH (external system
+# dependency, documented in docs/research/services/ffmpeg.md).
+ignore = ["S101", "S311", "B008", "RUF001", "RUF002", "RUF003", "S607"]
+# E501 is enforced everywhere except the generated message catalogues, where
+# long single-line UI strings are data, not code.
+per-file-ignores = { "locales/*.py" = ["E501"] }
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_ignores = true
+ignore_missing_imports = true
+check_untyped_defs = true
