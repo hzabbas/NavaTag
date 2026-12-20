@@ -29,4 +29,5 @@ known platforms. DNS resolution checks block rebinding to internal addresses.
 
 - New platforms must be added to the allowlist deliberately.
 - Tests cover `file:`, `javascript:`, `http://127.0.0.1`, `http://169.254.169.254`,
-  decimal-IP forms, and userinfo tricks like `https://youtube.com@evil.example`.
+  decimal-IP forms, userinfo tricks like `https://youtube.com@evil.example`, and
+  lookalike hosts such as `https://evil.example/youtube.com`.
