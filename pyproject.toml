@@ -24,6 +24,12 @@ dev = [
     "mypy>=1.13",
 ]
 
+# The application is a set of flat top-level packages next to bot.py;
+# declare them explicitly so setuptools does not have to guess.
+[tool.setuptools]
+py-modules = ["bot", "config", "errors", "logging_setup"]
+packages = ["database", "handlers", "integrations", "locales", "media", "services", "ui"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
