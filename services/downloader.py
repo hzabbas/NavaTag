@@ -137,15 +137,20 @@ class DownloadService:
                 reporter.state.source = preview.platform
                 reporter.state.operation = "Downloading"
             path = await self.downloader.download_async(
-                preview.url, stem, quality=quality,
+                preview.url,
+                stem,
+                quality=quality,
                 progress_hook=reporter.yt_dlp_hook if reporter is not None else None,
             )
             size_mb = path.stat().st_size / (1024 * 1024)
             if size_mb > self.max_upload_mb:
                 raise DownloadError(f"file is {size_mb:.0f} MB, above the {self.max_upload_mb} MB limit")
             return DownloadedMedia(
-                platform=preview.platform, title=preview.title, path=path,
-                workspace=workspace, preview=preview,
+                platform=preview.platform,
+                title=preview.title,
+                path=path,
+                workspace=workspace,
+                preview=preview,
             )
         except Exception:
             workspace.cleanup()

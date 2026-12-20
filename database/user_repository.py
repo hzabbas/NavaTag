@@ -133,9 +133,7 @@ def delete_user_preset(user_id: int, tag_name: str) -> None:
 
 
 def get_user_presets(user_id: int) -> dict[str, str]:
-    rows = get_database().fetchall(
-        "SELECT tag_name, tag_value FROM user_presets WHERE user_id = ?", (int(user_id),)
-    )
+    rows = get_database().fetchall("SELECT tag_name, tag_value FROM user_presets WHERE user_id = ?", (int(user_id),))
     return {row[0]: row[1] for row in rows}
 
 
@@ -242,9 +240,7 @@ def get_user_report(user_id: int) -> tuple[int, list[tuple[str, str]]]:
 
 def get_advanced_global_stats() -> tuple[int, int]:
     db = get_database()
-    today_row = db.fetchone(
-        "SELECT COUNT(*) FROM activity_log WHERE created_at = DATE('now', 'localtime')"
-    )
+    today_row = db.fetchone("SELECT COUNT(*) FROM activity_log WHERE created_at = DATE('now', 'localtime')")
     total_row = db.fetchone("SELECT COUNT(*) FROM activity_log")
     return (int(today_row[0]) if today_row else 0), (int(total_row[0]) if total_row else 0)
 

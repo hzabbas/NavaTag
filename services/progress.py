@@ -23,7 +23,7 @@ def format_size(size: float | int | None) -> str:
     if not size or size < 0:
         return "0 B"
     units = ["B", "KB", "MB", "GB", "TB"]
-    index = min(int(math.floor(math.log(size, 1024))), len(units) - 1) if size >= 1 else 0
+    index = min(math.floor(math.log(size, 1024)), len(units) - 1) if size >= 1 else 0
     return f"{round(size / math.pow(1024, index), 2)} {units[index]}"
 
 
@@ -91,13 +91,11 @@ class ProgressReporter:
     async def _edit(self) -> None:
         try:
             if self.message_id:
-                await self.bot.edit_message_text(
-                    chat_id=self.chat_id, message_id=self.message_id, text=self.render()
-                )
+                await self.bot.edit_message_text(chat_id=self.chat_id, message_id=self.message_id, text=self.render())
             else:
                 message = await self.bot.send_message(chat_id=self.chat_id, text=self.render())
                 self.message_id = message.message_id
-        except Exception as exc:  # noqa: BLE001 - progress must never break the task
+        except Exception as exc:  # progress must never break the task
             logger.debug("Progress edit failed: %s", exc)
         finally:
             self._edit_in_flight = False
@@ -174,7 +172,7 @@ class UploadReader:
     def __init__(self, path: str, reporter: ProgressReporter) -> None:
         import os
 
-        self._file = open(path, "rb")
+        self._file = open(path, "rb")  # noqa: SIM115 - closed by close()
         self._size = os.path.getsize(path)
         self._uploaded = 0
         self.reporter = reporter

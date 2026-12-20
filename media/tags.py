@@ -12,7 +12,8 @@ from pathlib import Path
 
 from mutagen import File as MutagenFile
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, COMM, ID3, TALB, TCON, TDRC, TIT2, TPE1, TRCK, USLT, MP3
+from mutagen.id3 import APIC, COMM, ID3, TALB, TCON, TDRC, TIT2, TPE1, TRCK, USLT
+from mutagen.mp3 import MP3
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
@@ -58,9 +59,14 @@ class AudioTags:
 
     def as_dict(self) -> dict[str, str]:
         return {
-            "title": self.title, "artist": self.artist, "album": self.album,
-            "genre": self.genre, "year": self.year, "track": self.track,
-            "lyrics": self.lyrics, "comment": self.comment,
+            "title": self.title,
+            "artist": self.artist,
+            "album": self.album,
+            "genre": self.genre,
+            "year": self.year,
+            "track": self.track,
+            "lyrics": self.lyrics,
+            "comment": self.comment,
         }
 
 
@@ -71,13 +77,22 @@ def _check_supported(path: Path) -> None:
         raise MediaError(f"unsupported audio format: {path.suffix}")
 
 
-def read_tags(path: str | Path) -> AudioTags:
-    path = Path(path)
+def _open(path: Path):
+    """Open a media file with mutagen, converting its errors to ``MediaError``."""
     _check_supported(path)
-    tags = AudioTags(size_bytes=path.stat().st_size)
-    audio = MutagenFile(path)
+    try:
+        audio = MutagenFile(path)
+    except Exception as exc:  # mutagen raises format-specific errors (e.g. HeaderNotFoundError)
+        raise MediaError(f"cannot parse {path.name}", detail=str(exc)) from exc
     if audio is None:
         raise MediaError(f"mutagen cannot read {path.name}")
+    return audio
+
+
+def read_tags(path: str | Path) -> AudioTags:
+    path = Path(path)
+    audio = _open(path)
+    tags = AudioTags(size_bytes=path.stat().st_size)
     if audio.info is not None:
         tags.duration = float(getattr(audio.info, "length", 0) or 0)
 
@@ -116,19 +131,17 @@ def read_tags(path: str | Path) -> AudioTags:
 def write_tag(path: str | Path, name: str, value: str) -> None:
     """Set one tag. An empty value or ``0`` deletes the tag."""
     path = Path(path)
-    _check_supported(path)
     value = str(value).strip()
     delete = value in ("", "0")
 
-    audio = MutagenFile(path)
-    if audio is None:
-        raise MediaError(f"mutagen cannot read {path.name}")
+    audio = _open(path)
 
     try:
         if isinstance(audio, MP3):
             if audio.tags is None:
                 audio.add_tags()
             t = audio.tags
+            assert t is not None  # add_tags() above guarantees it
             if name in _ID3_MAP:
                 key, frame_cls = _ID3_MAP[name]
                 t.delall(key)
@@ -162,14 +175,15 @@ def write_tag(path: str | Path, name: str, value: str) -> None:
 
 def write_cover(path: str | Path, image: bytes, mime: str = "image/jpeg") -> None:
     path = Path(path)
-    _check_supported(path)
-    audio = MutagenFile(path)
+    audio = _open(path)
     try:
         if isinstance(audio, MP3):
             if audio.tags is None:
                 audio.add_tags()
-            audio.tags.delall("APIC")
-            audio.tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=image))
+            tags = audio.tags
+            assert tags is not None  # add_tags() above guarantees it
+            tags.delall("APIC")
+            tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=image))
             audio.save(v2_version=3)
         elif isinstance(audio, FLAC):
             audio.clear_pictures()
@@ -187,7 +201,10 @@ def write_cover(path: str | Path, image: bytes, mime: str = "image/jpeg") -> Non
 
 def read_cover(path: str | Path) -> tuple[bytes, str] | None:
     path = Path(path)
-    audio = MutagenFile(path)
+    try:
+        audio = _open(path)
+    except MediaError:
+        return None
     if isinstance(audio, MP3) and audio.tags:
         for frame in audio.tags.values():
             if isinstance(frame, APIC):

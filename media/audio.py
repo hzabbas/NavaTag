@@ -30,7 +30,8 @@ def ffmpeg_available() -> bool:
 def _run(cmd: list[str]) -> None:
     logger.debug("Running: %s", " ".join(cmd))
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        # cmd is a fixed argument list built here; no shell, no user text as a command.
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)  # noqa: S603
     except subprocess.TimeoutExpired as exc:
         raise MediaError("ffmpeg timed out", detail=str(exc)) from exc
     if result.returncode != 0:
@@ -75,10 +76,27 @@ def cut_audio(input_path: str | Path, start_ms: int, end_ms: int) -> Path:
     tmp_path = input_path.with_name(input_path.stem + ".cut.tmp" + input_path.suffix)
 
     cmd = [
-        "ffmpeg", "-y", "-i", str(input_path),
-        "-ss", f"{start_ms / 1000.0}", "-t", f"{duration}",
-        "-map", "0:a", "-map", "0:v?", "-c:a", "copy", "-c:v", "copy",
-        "-map_metadata", "0", "-id3v2_version", "3", str(tmp_path),
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(input_path),
+        "-ss",
+        f"{start_ms / 1000.0}",
+        "-t",
+        f"{duration}",
+        "-map",
+        "0:a",
+        "-map",
+        "0:v?",
+        "-c:a",
+        "copy",
+        "-c:v",
+        "copy",
+        "-map_metadata",
+        "0",
+        "-id3v2_version",
+        "3",
+        str(tmp_path),
     ]
     try:
         _run(cmd)
@@ -91,12 +109,21 @@ def cut_audio(input_path: str | Path, start_ms: int, end_ms: int) -> Path:
 def probe_duration(path: str | Path) -> float:
     """Return media duration in seconds (0.0 when unknown)."""
     try:
-        result = subprocess.run(
+        # Fixed argument list; no shell, path passed as an argument.
+        result = subprocess.run(  # noqa: S603 - fixed argument list
             [
-                "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(path),
             ],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         return float(result.stdout.strip() or 0)
     except (subprocess.SubprocessError, ValueError):

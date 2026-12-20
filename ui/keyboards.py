@@ -12,23 +12,25 @@ def button(text: str, data: str) -> InlineKeyboardButton:
 def main_menu(get_text) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
-            [button(get_text('search_btn'), "search_song")],
+            [button(get_text("search_btn"), "search_song")],
             [
-                button(get_text('help_btn'), "help"),
-                InlineKeyboardButton(get_text('channel_btn'), url="https://t.me/VoidSuspended"),
+                button(get_text("help_btn"), "help"),
+                InlineKeyboardButton(get_text("channel_btn"), url="https://t.me/VoidSuspended"),
             ],
-            [button(get_text('settings_btn'), "open_settings")],
-            [InlineKeyboardButton(get_text('support_btn'), url="https://t.me/A_HZ81")],
+            [button(get_text("settings_btn"), "open_settings")],
+            [InlineKeyboardButton(get_text("support_btn"), url="https://t.me/A_HZ81")],
         ]
     )
 
 
 def language_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        [[
-            button("🇮🇷 فارسی", "set_lang_fa"),
-            button("🇺🇸 English", "set_lang_en"),
-        ]]
+        [
+            [
+                button("🇮🇷 فارسی", "set_lang_fa"),
+                button("🇺🇸 English", "set_lang_en"),
+            ]
+        ]
     )
 
 

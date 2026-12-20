@@ -11,7 +11,7 @@ import logging
 import re
 import sys
 
-_TOKEN_RE = re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b")
+_TOKEN_RE = re.compile(r"\d{6,12}:[A-Za-z0-9_-]{30,}")
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(bot_token|token|password|passwd|secret|api_hash|api_key)\s*[=:]\s*['\"]?([^\s'\"&,;]+)"),
     re.compile(r"(?i)(https?://[^/\s]+/file/bot)[^/\s]+"),
@@ -22,6 +22,8 @@ class RedactionFilter(logging.Filter):
     """Removes secret-looking substrings from log messages and args."""
 
     def _redact(self, text: str) -> str:
+        # A bot token has the form <digits>:<secret>, wherever it appears
+        # (including inside API URLs such as /bot<token>/getMe).
         text = _TOKEN_RE.sub("<redacted-token>", text)
         for pattern in _SECRET_PATTERNS:
             text = pattern.sub(r"\1=<redacted>", text)

@@ -6,7 +6,6 @@ collide, and cleanup only ever deletes that task's directory.
 
 from __future__ import annotations
 
-import os
 import shutil
 import time
 import uuid

@@ -6,9 +6,9 @@ Central place for the upload flow so editor and platform handlers share it.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 
-from telegram import Update
 from telegram.error import TelegramError
 
 from logging_setup import get_logger
@@ -36,11 +36,17 @@ async def send_audio(
     thumbnail: bytes | None = None,
 ) -> object:
     """Upload an audio file, reporting progress through ``reporter``."""
+    closer: Callable[[], object]
+    reader: object
     if reporter is not None:
         reporter.bind_loop(asyncio.get_running_loop())
-        reader = UploadReader(str(file_path), reporter)
+        upload_reader = UploadReader(str(file_path), reporter)
+        reader = upload_reader
+        closer = upload_reader.close
     else:
-        reader = open(file_path, "rb")  # noqa: SIM115 - closed by PTB after upload
+        handle = await asyncio.to_thread(open, file_path, "rb")
+        reader = handle
+        closer = handle.close
     try:
         return await bot.send_audio(
             chat_id=chat_id,
@@ -52,13 +58,15 @@ async def send_audio(
             thumbnail=thumbnail,
         )
     finally:
-        if not reader.closed:
-            reader.close()
+        closer()
 
 
 async def send_voice(bot, chat_id: int, file_path: Path, *, caption: str | None = None) -> object:
-    with open(file_path, "rb") as voice:
+    voice = await asyncio.to_thread(open, file_path, "rb")
+    try:
         return await bot.send_voice(chat_id=chat_id, voice=voice, caption=caption)
+    finally:
+        voice.close()
 
 
 async def deliver_to_channels(

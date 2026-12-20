@@ -7,9 +7,10 @@ Every method is synchronous; async wrappers run them in a worker thread.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import yt_dlp
 
@@ -19,8 +20,7 @@ from logging_setup import get_logger
 logger = get_logger(__name__)
 
 USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
 
 
@@ -124,7 +124,9 @@ class Downloader:
         expected = output_stem.with_suffix(".mp3")
         if not expected.exists():
             candidates = list(output_stem.parent.glob(output_stem.name + ".*"))
-            audio = [c for c in candidates if c.suffix.lower() in {".mp3", ".m4a", ".opus", ".ogg", ".webm", ".wav", ".flac"}]
+            audio = [
+                c for c in candidates if c.suffix.lower() in {".mp3", ".m4a", ".opus", ".ogg", ".webm", ".wav", ".flac"}
+            ]
             if not audio:
                 raise DownloadError("download produced no audio file")
             expected = audio[0]
@@ -138,6 +140,4 @@ class Downloader:
         quality: str = "320",
         progress_hook: Callable[[dict[str, Any]], None] | None = None,
     ) -> Path:
-        return await asyncio.to_thread(
-            self.download, url, output_stem, quality=quality, progress_hook=progress_hook
-        )
+        return await asyncio.to_thread(self.download, url, output_stem, quality=quality, progress_hook=progress_hook)

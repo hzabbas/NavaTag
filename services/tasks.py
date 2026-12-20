@@ -14,6 +14,7 @@ be acquired from the event loop.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import time
 from collections import deque
@@ -59,10 +60,8 @@ class TaskRegistry:
         await self._slots.acquire()
 
     def release_slot(self) -> None:
-        try:
+        with contextlib.suppress(ValueError):  # released without acquire
             self._slots.release()
-        except ValueError:  # pragma: no cover - released without acquire
-            pass
 
 
 class RateLimiter:
@@ -99,11 +98,14 @@ class RateLimiter:
         history.append(now)
         count = len(history)
 
-        if count == self.max_requests:
+        # The first ``max_requests`` requests in the window are allowed; the
+        # next two produce warnings and anything beyond that is a mute.
+        over = count - self.max_requests
+        if over == 1:
             return "warn1", 0
-        if count == self.max_requests + 1:
+        if over == 2:
             return "warn2", 0
-        if count >= self.max_requests + 2:
+        if over >= 3:
             self._muted_until[user_id] = now + self.mute_duration
             self._history.pop(user_id, None)
             return "muted", int(self.mute_duration)

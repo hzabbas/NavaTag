@@ -71,18 +71,27 @@ _EXPECTED_COLUMNS = {
     "locked_channels": {"channel_id": "TEXT", "title": "TEXT", "invite_link": "TEXT"},
     "settings": {"key": "TEXT", "value": "TEXT"},
     "user_channels": {
-        "id": "INTEGER", "user_id": "INTEGER", "channel_id": "TEXT",
-        "channel_title": "TEXT", "is_selected": "INTEGER",
+        "id": "INTEGER",
+        "user_id": "INTEGER",
+        "channel_id": "TEXT",
+        "channel_title": "TEXT",
+        "is_selected": "INTEGER",
     },
     "user_settings": {
-        "user_id": "INTEGER", "fast_mode": "INTEGER", "custom_caption": "TEXT",
-        "key": "TEXT", "value": "TEXT",
+        "user_id": "INTEGER",
+        "fast_mode": "INTEGER",
+        "custom_caption": "TEXT",
+        "key": "TEXT",
+        "value": "TEXT",
     },
     "user_presets": {"id": "INTEGER", "user_id": "INTEGER", "tag_name": "TEXT", "tag_value": "TEXT"},
     "banned_users": {"user_id": "INTEGER"},
     "activity_log": {
-        "id": "INTEGER", "user_id": "INTEGER", "act_type": "TEXT",
-        "detail": "TEXT", "created_at": "DATE",
+        "id": "INTEGER",
+        "user_id": "INTEGER",
+        "act_type": "TEXT",
+        "detail": "TEXT",
+        "created_at": "DATE",
     },
 }
 
@@ -162,7 +171,9 @@ def migrate(db_path: str | Path) -> int:
             _run_script(conn, INDEXES)  # cheap, idempotent
             return current
 
-        if current > 0:
+        # Back up any existing database with content before the first upgrade,
+        # including a legacy (version 0) database.
+        if db_path.exists() and db_path.stat().st_size > 0:
             _backup(db_path)
         target = current
         while target < SCHEMA_VERSION:
@@ -175,16 +186,14 @@ def migrate(db_path: str | Path) -> int:
                 migration(conn)
                 _set_version(conn, target + 1)
                 conn.execute("COMMIT")
-            except Exception as exc:  # noqa: BLE001 - re-raised with context
+            except Exception as exc:
                 conn.execute("ROLLBACK")
                 raise MigrationError(
                     f"Migration {target} -> {target + 1} failed: {exc}. "
                     "The database was not modified; a backup exists if one was needed."
                 ) from exc
             if not _integrity_ok(conn):
-                raise MigrationError(
-                    f"Integrity check failed after migration {target} -> {target + 1}"
-                )
+                raise MigrationError(f"Integrity check failed after migration {target} -> {target + 1}")
             target += 1
         _run_script(conn, INDEXES)
         return target

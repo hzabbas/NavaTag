@@ -63,7 +63,7 @@ def _is_public_address(host: str) -> bool:
     except socket.gaierror:
         return True  # unresolvable: yt-dlp will fail cleanly; no SSRF risk
     for info in infos:
-        address = info[4][0].split("%")[0]
+        address = str(info[4][0]).split("%")[0]
         try:
             ip = ipaddress.ip_address(address)
         except ValueError:
@@ -78,22 +78,18 @@ def _is_ip_literal(host: str) -> bool:
         ipaddress.ip_address(host)
         return True
     except ValueError:
-        # Support decimal/hex IPv4 forms like 2130706433 or 0x7f.0.0.1.
-        try:
-            ipaddress.ip_address(socket.inet_aton(host).hex() and str(ipaddress.IPv4Address(socket.inet_aton(host))))
-            return True
-        except (OSError, ValueError):
-            return False
+        pass
+    # Accept the alternative IPv4 notations socket itself understands
+    # (e.g. 2130706433 or 0x7f.0.0.1) so they cannot dodge the checks.
+    try:
+        ipaddress.IPv4Address(socket.inet_aton(host))
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def _is_sensitive(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return (
-        ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
-    )
+    return ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
 
 
 def validate_platform_url(raw: str, *, resolve: bool = True) -> ValidatedUrl:
